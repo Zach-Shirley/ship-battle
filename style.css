@@ -28,9 +28,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #050b18; col
 .board li.you, .board li.you b { color: var(--gold); font-weight: 800; }
 button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
 .icon { pointer-events: auto; width: 46px; height: 46px; border-radius: 16px; border: 1px solid var(--line); background: var(--glass); font-size: 13px; }
-#say { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); width: min(440px, 86vw); text-align: center; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 7px; }
-#say div { padding: 9px 17px; border-radius: 99px; background: var(--glass); border: 1px solid var(--line); font-weight: 600; font-size: 15px; animation: rise .25s ease-out; }
+#say { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); width: min(440px, 86vw); text-align: center; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+#say div { transition: opacity .2s; padding: 7px 15px; border-radius: 99px; background: var(--glass); border: 1px solid var(--line); font-weight: 600; font-size: 15px; animation: rise .25s ease-out; }
 #say div.hint { border-color: rgba(95,227,255,.55); box-shadow: 0 0 24px rgba(95,227,255,.16); border-radius: 22px; }
+#say div.ghost { opacity: .22; }
+#say:has(:not(.hint)) .hint { display: none; }
 #say div.bad { border-color: rgba(255,107,107,.6); } #say div.good { border-color: rgba(255,210,122,.6); color: var(--gold); }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 .pads { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
@@ -75,8 +77,8 @@ small.fine { color: var(--dim); display: block; margin-top: 12px; }
 @media (max-width: 620px) {
   .me { width: 136px; padding: 7px 11px; } .me .row { font-size: 14px; } #dial { width: 80px; height: 80px; }
   .board { width: 126px; font-size: 12px; padding: 6px 9px; } .tr { gap: 6px; } .icon { width: 44px; height: 44px; }
-  .clock { top: calc(max(10px, env(safe-area-inset-top)) + 84px); font-size: 17px; padding: 3px 12px; } #say { top: 21%; } #say div { font-size: 14px; }
+  .clock { top: calc(max(10px, env(safe-area-inset-top)) + 93px); font-size: 17px; padding: 3px 12px; } #say { top: calc(max(10px, env(safe-area-inset-top)) + 132px); left: auto; right: 10px; transform: none; width: calc(100vw - 118px); } #say div { font-size: 14px; line-height: 1.25; padding: 7px 12px; border-radius: 16px; }
   .sheet { padding: 20px; }
 }
-@media (max-height: 480px) { .clock { top: 10px; } #say { top: 13%; } #firebtn { width: 78px; height: 78px; } #gustbtn { width: 62px; height: 62px; } h1 { font-size: 40px; } .lvl { min-height: 0; } }
+@media (max-height: 480px) { .clock { top: 10px; } #say { top: 50px; } #firebtn { width: 78px; height: 78px; } #gustbtn { width: 62px; height: 62px; } h1 { font-size: 40px; } .lvl { min-height: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

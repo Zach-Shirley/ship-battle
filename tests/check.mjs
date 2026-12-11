@@ -72,6 +72,22 @@ test('a gust needs a full meter', () => {
   p.gust = 1; p.useGust = true; S.step(s); assert.ok(p.gustT > 0); assert.ok(p.gust < .1);
 });
 
+test('a runaway leader is hunted, and bullying small ships pays half', () => {
+  const { s, p, q } = duel();
+  assert.equal(S.leader(s), null);
+  p.gold = 900; q.gold = 300; assert.equal(S.leader(s).ship, p); assert.equal(S.leader(s).gap, 1);
+  q.gold = 900; assert.equal(S.leader(s).gap, 0);
+  p.tier = 2; assert.equal(S.prizeFor(p, q), 25); p.tier = 1; assert.equal(S.prizeFor(p, q), 50);
+});
+
+test('in a first round nobody shoots at you for 30 seconds', () => {
+  for (let seed = 1; seed < 5; seed++) {
+    const s = S.firstRound(S.newRound('stormy', seed)), p = s.ships[0], q = s.ships[8];
+    assert.ok(Math.hypot(q.x - p.x, q.y - p.y) < 300 && s.isles.every(o => Math.hypot(o.x - q.x, o.y - q.y) > o.r));
+    for (let i = 0; i < 29 * 60; i++) { S.step(s); s.ev.length = 0; assert.ok(s.ships.every(b => !b.bot || b.mind.target !== 0)); }
+  }
+});
+
 test('whole rounds stay sane at every level, and save/load carries on identically', () => {
   for (const level of Object.keys(S.LEVELS)) {
     const s = S.newRound(level, 11);

@@ -28,7 +28,7 @@ function saveRound() { if (screen === 'play' && s && !s.over) { s.ev.length = 0;
 
 function begin(saved) {
   A.wake();
-  s = saved || S.newRound(opts.level);
+  s = saved || S.newRound(opts.level); if (!saved && opts.tips < 4) S.firstRound(s);
   screen = 'play'; paused = false; snap = true; left = 0; tip.reset();
   input.aim = null; input.fireTouch = input.fireMouse = false; held.clear(); input.useMouse = false;
   V.reset(); hidePanel(); $('hud').hidden = false; $('say').innerHTML = ''; hudIn = 0;
@@ -67,10 +67,10 @@ const PIC = {
 };
 function showHow(back) {
   show(`<h2>How to play</h2><div class="steps">
-    <div>${PIC.steer}<span><b>Steer.</b> ${touch ? 'Drag your thumb where you want to go.' : 'Point the mouse, or use A and D.'} Sailing into the wind is slow.</span></div>
+    <div>${PIC.steer}<span><b>Steer.</b> ${touch ? 'Drag your thumb where you want to go.' : 'Point the mouse, or use A and D.'} The red arc on your ring is into the wind: slow.</span></div>
     <div>${PIC.fire}<span><b>Fire.</b> Cannons shoot out of your sides. Get a ship beside you, then ${touch ? 'hold FIRE' : 'click or press Space'}.</span></div>
     <div>${PIC.wind}<span><b>Steal the wind.</b> Sail between a ship and the wind. It slows down and your GUST fills up. ${touch ? 'Tap GUST' : 'Press Shift'} for a burst of speed.</span></div>
-    <div>${PIC.crate}<span><b>Grow.</b> Sink ships for a bigger hull. Crates give gold and repairs. Most gold after 4 minutes wins.</span></div>
+    <div>${PIC.crate}<span><b>Grow.</b> Sink ships for a bigger hull. Crates give gold and repairs. Most gold after 4 minutes wins. Bots hunt a leader (👑) who pulls away.</span></div>
     </div><button class="btn go" id="ok">Got it</button>`);
   on('ok', back);
 }
@@ -113,7 +113,8 @@ function say(text, cls = '', secs = 2.6) {
   const box = $('say');
   if ([...box.children].some(d => d.textContent === text)) return;
   const d = document.createElement('div'); d.className = cls; d.textContent = text; box.append(d);
-  while (box.children.length > 2) { const old = [...box.children].find(x => !x.classList.contains('hint')) || box.firstChild; old.remove(); }
+  // one hint, and one piece of news in its place for a moment
+  while (box.querySelectorAll(':not(.hint)').length > 1) box.querySelector(':not(.hint)').remove();
   if (secs) setTimeout(() => d.remove(), secs * 1000);
   return d;
 }
@@ -122,13 +123,14 @@ const tip = {
   el: null, at: 0, since: 0,
   list: [
     () => [touch ? 'Drag anywhere to steer' : 'Point the mouse to steer (or use A and D)', input.aim !== null && tip.since > 2.5 || tip.since > 12],
-    () => ['Collect floating crates for gold and repairs', me().gold > 0],
-    () => [touch ? 'Get a ship beside you, then hold FIRE' : 'Get a ship beside you, then click or hold Space', tip.hit],
-    () => ['Get upwind of a ship to steal its wind', me().gust > .15 || tip.since > 25],
+    () => ['Red arc = into the wind. Sailing that way is slow.', tip.since > 6],
+    () => [`Cannons fire sideways. Turn side-on, then ${touch ? 'hold FIRE' : 'click'}.`, tip.hit],
+    () => ['Crates give gold and repairs', tip.looted || tip.since > 20],
+    () => ['Steal wind: cover a ship with your blue shadow', tip.since > 5 && me().gust > .15 || tip.since > 30],
     () => [touch ? 'GUST is full. Tap it!' : 'GUST is full. Press Shift!', tip.gusted, () => me().gust >= 1],
   ],
-  hit: false, gusted: false,
-  reset() { this.el?.remove(); this.el = null; this.at = opts.tips; this.since = 0; this.hit = this.gusted = false; },
+  hit: false, gusted: false, looted: false,
+  reset() { this.el?.remove(); this.el = null; this.at = opts.tips; this.since = 0; this.hit = this.gusted = this.looted = false; },
   tick(dt) {
     const f = this.list[this.at]; if (!f || !me().alive) { this.el?.remove(); this.el = null; return; }
     const [text, done, when] = f();
@@ -206,7 +208,7 @@ function react() {
     if (e.k === 'shot') A.play('shot', e.by === 0 ? .9 : v * .5);
     if (e.k === 'hit') { A.play('hit', v); if (e.id === 0) V.shake(4); if (e.by === 0 && !e.safe) tip.hit = true; }
     if (e.k === 'splash') A.play('splash', v * .6);
-    if (e.k === 'loot' && e.id === 0) { A.play('loot'); V.word(e.x, e.y, '+' + e.gold); }
+    if (e.k === 'loot' && e.id === 0) { A.play('loot'); tip.looted = true; V.word(e.x, e.y, '+' + e.gold); }
     if (e.k === 'sink') {
       A.play('sink', v);
       if (e.id === 0) { V.shake(12); A.play('lose'); showSunk(s.ships[e.by].name); }
@@ -215,27 +217,37 @@ function react() {
     if (e.k === 'grow' && e.id === 0) say(`Your ship is now a ${S.hull(p).name}!`, 'good', 3);
     if (e.k === 'gust') { if (e.id === 0) { A.play('gust'); tip.gusted = true; } }
     if (e.k === 'gustready' && e.id === 0) { A.play('ready'); }
-    if (e.k === 'windsoon') { A.play('wind'); say('The wind is about to change', '', 3); }
+    if (e.k === 'windsoon') { A.play('wind'); say('The wind is changing', '', 2); }
     if (e.k === 'over') { finish(); }
   }
   s.ev.length = 0;
 }
 
 const clock = t => { t = Math.max(0, Math.ceil(t)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-let wasShadow = 0;
+/** What the current hint is about, so the sea can point at it. */
+function mark() {
+  if (screen !== 'play' || paused || !me().alive || !tip.el) return null;
+  const p = me(), near = list => list.reduce((b, q) => { const d = Math.hypot(q.x - p.x, q.y - p.y); return !b || d < b.d ? { q, d } : b; }, null)?.q;
+  if (tip.at === 2 || tip.at === 4) { const q = near(s.ships.filter(q => q !== p && q.alive)); return q && { k: tip.at === 2 ? 'fire' : 'wind', x: q.x, y: q.y, r: S.hull(q).len * .8 }; }
+  if (tip.at === 3) { const q = near(s.loot); return q && { k: 'loot', x: q.x, y: q.y, r: 24 }; }
+  return null;
+}
+/** Messages go see-through while a ship is under them. */
+function clearView() {
+  const rects = [...$('say').children].map(d => [d, d.getBoundingClientRect()]);
+  for (const [d, r] of rects) d.classList.toggle('ghost', s.ships.some(q => { if (!q.alive) return false; const c = V.toScreen(q), m = S.hull(q).len * .5 * V.cam.z; return c.x > r.left - m && c.x < r.right + m && c.y > r.top - m && c.y - m - 24 < r.bottom; }));
+}
 function hud(dt) {
   const p = me(), h = S.hull(p);
   V.drawDial(s, p);
   $('gustring').style.strokeDashoffset = 113.1 * (1 - p.gust); $('gustbtn').classList.toggle('full', p.gust >= 1 && p.alive);
-  wasShadow = p.alive && p.inShadow >= 0 ? wasShadow + dt : 0;
-  if (wasShadow > .7) { wasShadow = -6; say(`${s.ships[p.inShadow].name} is stealing your wind!`, 'bad', 2); }
-  hudIn -= dt; if (hudIn > 0) return; hudIn = .2;
+  hudIn -= dt; if (hudIn > 0) return; hudIn = .2; clearView();
   $('hullname').textContent = h.name; $('gold').textContent = p.gold;
   const f = Math.max(0, p.hp / h.hp); $('hp').style.width = f * 100 + '%'; $('hp').parentElement.classList.toggle('low', f < .35);
   const nx = S.HULLS[p.tier + 1]; $('next').textContent = nx ? `Sink ${nx.need - p.run} more: ${nx.name}` : 'Biggest hull!';
   const t = S.ROUND - s.t; $('clock').textContent = clock(t); $('clock').parentElement.classList.toggle('late', t < 30);
-  const rank = S.ranking(s), n = innerWidth < 620 ? 3 : 5, rows = rank.slice(0, n); if (!rows.includes(p)) rows.push(p);
-  $('board').innerHTML = rows.map(q => `<li class="${q === p ? 'you' : ''}">${rank.indexOf(q) + 1}<span>${q.name}</span><b>${q.gold}</b></li>`).join('');
+  const rank = S.ranking(s), top = S.leader(s)?.ship, n = innerWidth < 620 ? 3 : 5, rows = rank.slice(0, n); if (!rows.includes(p)) rows.push(p);
+  $('board').innerHTML = rows.map(q => `<li class="${q === p ? 'you' : ''}">${rank.indexOf(q) + 1}<span>${q === top ? '👑 ' : ''}${q.name}</span><b>${q.gold}</b></li>`).join('');
 }
 
 // ---------- loop ----------
@@ -252,7 +264,7 @@ function frame(now) {
     else if (s.over && screen === 'title') attract();
   }
   const p = me();
-  V.draw(s, p, paused ? 0 : dt, { attract: screen !== 'play', snap, zoom: screen === 'title' ? .85 : 1, focus: !p.alive && screen === 'play' && s.ships[p.foe]?.alive ? s.ships[p.foe] : p });
+  V.draw(s, p, paused ? 0 : dt, { attract: screen !== 'play', mark: mark(), snap, zoom: screen === 'title' ? .85 : 1, focus: !p.alive && screen === 'play' && s.ships[p.foe]?.alive ? s.ships[p.foe] : p });
   snap = false;
 }
 showTitle();

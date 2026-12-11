@@ -1,5 +1,5 @@
 // Draws the sea, the ships and the effects. Reads the game state, never changes it.
-import { R, HULLS, TAU, wrap, hull, shadowLen, aimError, windPower, speedOf } from './sim.js';
+import { R, HULLS, TAU, wrap, hull, shadowLen, aimError, windPower, speedOf, leader } from './sim.js';
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const cam = { x: 0, y: 0, z: 1, w: 0, h: 0, dpr: 1, shake: 0 };
@@ -87,23 +87,26 @@ export function draw(s, me, dt, opt = {}) {
   for (const o of s.isles) if (seen(o.x, o.y, o.r + 40)) isle(o);
   for (const l of s.loot) if (seen(l.x, l.y)) loot(l);
   for (const p of s.ships) wake(p, dt, seen);
-  for (const p of s.ships) if (p.alive && p.safe <= 0 && seen(p.x, p.y, 300) && (p === me || p.inShadow === me?.id || me?.inShadow === p.id)) shade(s, p, p === me);
-  if (me?.alive && !opt.attract) aim(s, me);
+  for (const p of s.ships) if (p.alive && p.safe <= 0 && seen(p.x, p.y, 300) && (p === me || p.inShadow === me?.id || me?.inShadow === p.id)) { const near = p !== me || p.stealing >= 0 || opt.mark?.k === 'wind' || s.ships.some(q => q !== me && q.alive && Math.hypot(q.x - me.x, q.y - me.y) < shadowLen(me) + 200); if (near && !opt.attract) shade(s, p, p === me); }
+  if (me?.alive && !opt.attract) { compass(s, me); aim(s, me, opt.mark?.k === 'fire'); }
+  if (opt.mark && me?.alive) target(opt.mark);
   for (const p of s.ships) if (p.alive && seen(p.x, p.y, 60)) ship(s, p, p === me && !opt.attract);
   for (const b of s.balls) if (seen(b.x, b.y)) { g.globalCompositeOperation = 'lighter'; g.drawImage(glowWarm, b.x - 11, b.y - 11, 22, 22); g.globalCompositeOperation = 'source-over'; g.fillStyle = b.by === me?.id ? '#fff0c9' : '#ffb98a'; g.beginPath(); g.arc(b.x, b.y, 3.6, 0, TAU); g.fill(); }
   effects(dt);
-  if (!opt.attract) { labels(s, me, seen); edgeArrows(s, me); }
+  if (!opt.attract) { labels(s, me, seen); edgeArrows(s, me, opt.mark); }
 }
 
 function windStreaks(s, dt, sx, sy, W, H) {
   const c = Math.cos(s.wind.a), n = Math.sin(s.wind.a);
-  while (gusts.length < 34) gusts.push({ x: sx + spread(W), y: sy + spread(H), t: Math.random() * 2, life: 1.6 + Math.random(), l: 26 + Math.random() * 46 });
+  while (gusts.length < 26) gusts.push({ x: sx + spread(W), y: sy + spread(H), t: Math.random() * 2, life: 1.6 + Math.random(), l: 36 + Math.random() * 34 });
   g.lineCap = 'round'; g.lineWidth = 1.6;
   for (const q of gusts) {
     q.t += dt; q.x += c * 150 * dt; q.y += n * 150 * dt;
     if (q.t > q.life || Math.abs(q.x - sx) > W || Math.abs(q.y - sy) > H) { q.x = sx + spread(W); q.y = sy + spread(H); q.t = 0; }
     g.strokeStyle = `rgba(190,235,255,${.2 * Math.sin(Math.PI * Math.min(1, q.t / q.life))})`;
-    g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x - c * q.l, q.y - n * q.l); g.stroke();
+    // a ribbon of air with an arrow head, so it reads as wind and shows which way it blows
+    g.save(); g.translate(q.x, q.y); g.rotate(s.wind.a);
+    g.beginPath(); g.moveTo(-q.l, 0); g.bezierCurveTo(-q.l * .65, -7, -q.l * .35, 7, 0, 0); g.moveTo(-7, -5); g.lineTo(0, 0); g.lineTo(-7, 5); g.stroke(); g.restore();
   }
 }
 
@@ -163,18 +166,36 @@ function shade(s, p, mine) {
   g.restore();
 }
 
+/** Ring round your own ship: cyan arrows where the wind comes from, and a red arc over the headings it slows. */
+function compass(s, me) {
+  const r = hull(me).len * .62 + 30, from = s.wind.a + Math.PI, half = Math.PI * .36, slow = Math.cos(wrap(me.a - from)) > Math.cos(half);
+  g.save(); g.translate(me.x, me.y); g.lineCap = 'round';
+  g.lineWidth = slow ? 6 : 4; g.strokeStyle = `rgba(255,92,92,${slow ? .9 : .42})`; g.beginPath(); g.arc(0, 0, r, from - half, from + half); g.stroke();
+  if (s.wind.warned && Math.sin(clock * 10) > -.2) { g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.arc(0, 0, r, s.wind.to + Math.PI - half, s.wind.to + Math.PI + half); g.stroke(); }
+  g.rotate(s.wind.a); g.strokeStyle = 'rgba(125,240,255,.85)'; g.lineWidth = 3;
+  for (let i = 0; i < 3; i++) { const u = (clock * .8 + i / 3) % 1, x = -r - 30 + u * 24; g.globalAlpha = Math.sin(u * Math.PI); g.beginPath(); g.moveTo(x - 6, -7); g.lineTo(x, 0); g.lineTo(x - 6, 7); g.stroke(); }
+  g.restore();
+}
+
+/** Ring on the thing a hint is talking about. */
+function target(m) {
+  const r = m.r + 5 * Math.sin(clock * 5);
+  g.lineWidth = 3; g.strokeStyle = 'rgba(255,226,150,.9)'; g.setLineDash([10, 8]); g.lineDashOffset = -clock * 24; g.beginPath(); g.arc(m.x, m.y, r, 0, TAU); g.stroke(); g.setLineDash([]);
+}
+
 /** Where your loaded guns would land. Glows gold when a shot now would hit. */
-function aim(s, me) {
+function aim(s, me, teach) {
   const h = hull(me);
   for (const side of [-1, 1]) {
     const i = side < 0 ? 0 : 1; if (me.load[i] > 0) continue;
     const near = s.ships.some(q => q !== me && q.alive && Math.hypot(q.x - me.x, q.y - me.y) < h.range + 120 && Math.sin(Math.atan2(q.y - me.y, q.x - me.x) - me.a) * side > 0);
-    if (!near) continue;
+    if (!near && !teach) continue;
     const hot = s.ships.some(q => { if (q === me || !q.alive || q.safe > 0) return false; const m = aimError(me, q, side); return m !== null && Math.abs(m) < hull(q).len * .4 + h.len * .3; });
     g.save(); g.translate(me.x, me.y); g.rotate(me.a);
-    const q = g.createLinearGradient(0, 0, 0, side * h.range), rgb = hot ? '255,206,110' : '170,220,255';
-    q.addColorStop(0, `rgba(${rgb},${hot ? .42 : .15})`); q.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = q;
+    const q = g.createLinearGradient(0, 0, 0, side * h.range), rgb = hot ? '255,206,110' : '255,240,215';
+    q.addColorStop(0, `rgba(${rgb},${hot ? .48 : .2})`); q.addColorStop(1, `rgba(${rgb},0)`); g.fillStyle = q;
     g.beginPath(); g.moveTo(-h.len * .36, side * h.len * .15); g.lineTo(h.len * .36, side * h.len * .15); g.lineTo(h.len * .42, side * h.range); g.lineTo(-h.len * .42, side * h.range); g.closePath(); g.fill();
+    g.strokeStyle = `rgba(${rgb},${hot ? .9 : .35})`; g.lineWidth = 2.5; g.setLineDash([7, 7]); g.beginPath(); g.moveTo(-h.len * .42, side * h.range); g.lineTo(h.len * .42, side * h.range); g.stroke(); g.setLineDash([]);
     g.restore();
   }
 }
@@ -226,12 +247,17 @@ function effects(dt) {
 }
 
 function labels(s, me, seen) {
+  const top = leader(s)?.ship;
   const d = cam.dpr; g.setTransform(d, 0, 0, d, 0, 0); g.textAlign = 'center';
   for (const p of s.ships) if (p.alive && p !== me && seen(p.x, p.y)) {
     const q = toScreen(p), y = q.y - hull(p).len * cam.z * .62 - 8, w = 26 + p.tier * 4, f = p.hp / hull(p).hp;
-    g.font = '600 12px Outfit, sans-serif'; g.fillStyle = 'rgba(225,238,255,.85)'; g.fillText(p.name, q.x, y - 6);
+    g.font = '600 12px Outfit, sans-serif'; g.fillStyle = 'rgba(225,238,255,.85)'; g.fillText((p === top ? '👑 ' : '') + p.name, q.x, y - 6);
     g.fillStyle = 'rgba(0,8,20,.65)'; g.beginPath(); g.roundRect(q.x - w / 2, y, w, 5, 3); g.fill();
     g.fillStyle = f > .5 ? '#5fe8b0' : f > .25 ? '#ffc65c' : '#ff6b6b'; g.beginPath(); g.roundRect(q.x - w / 2, y, w * f, 5, 3); g.fill();
+  }
+  if (me?.alive) { // what the wind is doing to you, said once, under your own ship
+    const into = windPower(me.a - s.wind.a) < .7, t = me.gustT > 0 ? ['Gust!', '#8ff0ff'] : me.inShadow >= 0 ? [`${s.ships[me.inShadow].name} has your wind`, '#ff9db0'] : into ? ['Into the wind: slow', '#ff9d9d'] : null;
+    if (t) { const q = toScreen(me), y = q.y + (hull(me).len * .62 + 30) * cam.z + 22; g.font = '600 14px Outfit, sans-serif'; g.lineWidth = 4; g.strokeStyle = 'rgba(2,8,20,.8)'; g.strokeText(t[0], q.x, y); g.fillStyle = t[1]; g.fillText(t[0], q.x, y); }
   }
   for (let i = words.length - 1; i >= 0; i--) {
     const t = words[i]; t.t += 1 / 60; if (t.t > 1.3) { words.splice(i, 1); continue; }
@@ -240,9 +266,10 @@ function labels(s, me, seen) {
 }
 
 /** Small arrows at the screen edge for the three nearest ships you cannot see. */
-function edgeArrows(s, me) {
+function edgeArrows(s, me, mark) {
   if (!me) return;
   const off = s.ships.filter(p => p.alive && p !== me).map(p => ({ p, q: toScreen(p), d: Math.hypot(p.x - me.x, p.y - me.y) })).filter(o => o.d < 1100 && (o.q.x < 0 || o.q.y < 0 || o.q.x > cam.w || o.q.y > cam.h)).sort((a, b) => a.d - b.d).slice(0, 3);
+  if (mark) { const q = toScreen(mark); if (q.x < 0 || q.y < 0 || q.x > cam.w || q.y > cam.h) off.push({ p: { hue: 46 }, q, d: 0 }); }
   for (const { p, q, d } of off) {
     const a = Math.atan2(q.y - cam.h / 2, q.x - cam.w / 2), m = 16, k = Math.min((cam.w / 2 - m) / Math.abs(Math.cos(a) || 1e-6), (cam.h / 2 - m) / Math.abs(Math.sin(a) || 1e-6));
     g.save(); g.translate(cam.w / 2 + Math.cos(a) * k, cam.h / 2 + Math.sin(a) * k); g.rotate(a); g.globalAlpha = Math.max(.35, 1 - d / 1200);
@@ -257,6 +284,7 @@ export function drawDial(s, me) {
   const k = (r - 4) / R;
   c.fillStyle = 'rgba(110,160,140,.6)'; for (const o of s.isles) { c.beginPath(); c.arc(m + o.x * k, m + o.y * k, o.r * k, 0, TAU); c.fill(); }
   for (const p of s.ships) if (p.alive) { c.fillStyle = p === me ? '#ffd27a' : `hsl(${p.hue},75%,66%)`; c.beginPath(); c.arc(m + p.x * k, m + p.y * k, p === me ? 6 : 3 + p.tier * .5, 0, TAU); c.fill(); }
+  const top = leader(s)?.ship; if (top && top !== me && top.alive) { c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.arc(m + top.x * k, m + top.y * k, 8, 0, TAU); c.stroke(); }
   c.strokeStyle = 'rgba(140,200,255,.25)'; c.lineWidth = 3; c.beginPath(); c.arc(m, m, r, 0, TAU); c.stroke();
   const arrow = (a, col, big) => { c.save(); c.translate(m, m); c.rotate(a); c.fillStyle = col; c.beginPath(); c.moveTo(r + 17, 0); c.lineTo(r - 5, -11 * big); c.lineTo(r, 0); c.lineTo(r - 5, 11 * big); c.closePath(); c.fill(); c.restore(); };
   if (s.wind.warned && Math.sin(clock * 10) > -.3) arrow(s.wind.to, 'rgba(255,255,255,.45)', .8);

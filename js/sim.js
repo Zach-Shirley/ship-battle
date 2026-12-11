@@ -28,7 +28,7 @@ export const LEVELS = {
 };
 
 const NAMES = ['Barnacle Bea', 'Old Kelp', 'Miss Fathom', 'Salty Pip', 'Squall', 'Rusty Nell', 'Tide Fox', 'Deckhand Moe', 'Lady Gale', 'Bilge Baron', 'Captain Crumb'];
-const HUES = [352, 22, 284, 152, 205, 8, 320, 92, 250, 176, 40];
+const HUES = [352, 12, 284, 152, 205, 335, 312, 110, 262, 178, 226]; // gold is yours alone
 
 export const TAU = Math.PI * 2;
 export const wrap = a => { a = (a + Math.PI) % TAU; return (a < 0 ? a + TAU : a) - Math.PI; };
@@ -69,6 +69,22 @@ export function newRound(level = 'choppy', seed = (Math.random() * 2 ** 31) | 0)
   return s;
 }
 
+/** A first round: for 30 seconds nobody goes for you, and a slow ship starts close by to practise on. */
+export function firstRound(s) {
+  const p = s.ships[0], q = s.ships[8];
+  s.easy = 30; s.tame = q.id;
+  let best = null;
+  for (let i = 0; i < 32; i++) {
+    const a = i / 32 * TAU, x = p.x + Math.cos(a) * 270, y = p.y + Math.sin(a) * 270;
+    if (Math.hypot(x, y) > R - 150 || s.isles.some(o => Math.hypot(o.x - x, o.y - y) < o.r + 90)) continue;
+    const v = Math.cos(a - p.a); // as near to dead ahead as the rocks allow
+    if (!best || v > best.v) best = { x, y, v };
+  }
+  if (best) Object.assign(q, { x: best.x, y: best.y, a: p.a, want: p.a, safe: 0 });
+  q.mind.want = q.a; q.mind.t = 1;
+  return s;
+}
+
 function addShip(s, name, hue, bot) {
   const p = { id: s.ships.length, name, hue, bot, gold: 0, sunk: 0, lost: 0, mind: bot ? { t: rnd(s), target: -1, want: 0, bold: range(s, .6, 1.3), hold: 0, side: 1 } : null };
   s.ships.push(p);
@@ -105,7 +121,7 @@ function addLoot(s, x, y, gold) {
 }
 
 export const ranking = s => [...s.ships].sort((a, b) => b.gold - a.gold || b.sunk - a.sunk || a.id - b.id);
-export const speedOf = (s, p) => hull(p).speed * windPower(p.a - s.wind.a) * (p.inShadow >= 0 ? .55 : 1) * (p.gustT > 0 ? 1.75 : 1);
+export const speedOf = (s, p) => hull(p).speed * (p.id === s.tame && s.t < s.easy ? .6 : 1) * windPower(p.a - s.wind.a) * (p.inShadow >= 0 ? .55 : 1) * (p.gustT > 0 ? 1.75 : 1);
 export const shadowLen = p => 130 + hull(p).len * 2;
 export function inWindShadow(s, from, p) {
   const dx = p.x - from.x, dy = p.y - from.y, c = Math.cos(s.wind.a), n = Math.sin(s.wind.a);
@@ -153,6 +169,15 @@ export function hitsShip(q, x, y, pad = 4) {
   return Math.abs(dx * c + dy * n) < L * .5 + pad && Math.abs(dy * c - dx * n) < L * .18 + pad;
 }
 
+/** Bigger ships pay more. Picking on a ship two sizes smaller pays half. */
+export const prizeFor = (p, q) => (50 + 50 * q.tier) / (p.tier - q.tier >= 2 ? 2 : 1);
+
+/** Who is winning, and how far they have pulled away from second place (0 to 1). */
+export function leader(s) {
+  const [a, b] = ranking(s);
+  return a.gold < 200 ? null : { ship: a, gap: clamp((a.gold / Math.max(100, b.gold) - 1) / .5, 0, 1) };
+}
+
 export function damage(s, q, n, by) {
   if (!q.alive || q.safe > 0) return;
   q.hp -= n; q.hurt = 4; q.foe = by;
@@ -165,13 +190,13 @@ export function damage(s, q, n, by) {
   for (let i = 0; i < n2; i++) { const a = range(s, 0, TAU), d = range(s, 8, 34 + q.tier * 8); addLoot(s, q.x + Math.cos(a) * d, q.y + Math.sin(a) * d, each); }
   let prize = 0;
   if (p && p !== q) {
-    prize = 50 + 50 * q.tier;
+    prize = prizeFor(p, q);
     p.gold += prize; p.sunk++;
     if (p.alive) {
       p.run++;
       const up = HULLS.findLastIndex(h => p.run >= h.need);
       if (up > p.tier) { const was = hull(p).hp; p.tier = up; p.hp = Math.min(hull(p).hp, p.hp + hull(p).hp - was + hull(p).hp * .25); s.ev.push({ k: 'grow', id: p.id, x: p.x, y: p.y }); }
-      else p.hp = Math.min(hull(p).hp, p.hp + hull(p).hp * .15);
+      else p.hp = Math.min(hull(p).hp, p.hp + hull(p).hp * (p.tier >= 3 ? .08 : .15));
     }
   }
   s.ev.push({ k: 'sink', id: q.id, by, x: q.x, y: q.y, tier: q.tier, prize });
@@ -270,7 +295,7 @@ function think(s, p, dt) {
   if (m.hold <= 0) for (const side of [-1, 1]) {
     if (p.load[side < 0 ? 0 : 1] > 0) continue;
     for (const q of s.ships) {
-      if (q === p || !q.alive || q.safe > 0) continue;
+      if (q === p || !q.alive || q.safe > 0 || !q.bot && s.t < s.easy) continue;
       const miss = aimError(p, q, side);
       if (miss === null || Math.abs(miss) > (hull(q).len * .35 + hull(p).len * .25) * L.slop) continue;
       if (blocked(s, p, q)) continue;
@@ -288,18 +313,20 @@ function blocked(s, p, q) {
 }
 
 function decide(s, p, L) {
-  const m = p.mind, h = hull(p), lead = ranking(s)[0];
+  const m = p.mind, h = hull(p), top = leader(s), lead = top?.ship;
   // who to fight
   let target = null, bestScore = 0;
   for (const q of s.ships) {
     if (q === p || !q.alive || q.safe > 0) continue;
     const d = dist(p, q);
-    if (d > L.sight) continue;
+    const hunt = q === lead ? top.gap : 0; // a runaway leader is seen from further off and wanted by everyone
+    if (d > L.sight * (1 + hunt)) continue;
+    if (!q.bot && s.t < s.easy) continue;
     if (!q.bot && m.target !== q.id && s.ships.filter(o => o.bot && o.alive && o !== p && o.mind.target === q.id).length >= L.gang) continue;
-    let v = (1.1 - d / L.sight) * m.bold + (1 - q.hp / hull(q).hp) * .5 + (p.tier - q.tier) * .1;
+    let v = (1.1 - d / (L.sight * (1 + hunt))) * m.bold + (1 - q.hp / hull(q).hp) * .5 + (p.tier - q.tier) * .1;
     if (q.id === m.target) v += .25;
     if (q.id === p.foe && p.hurt > 0) v += .4;
-    if (q === lead) v += .3 * L.wind; // gang up on whoever is winning
+    if (q === lead) v += .3 * L.wind + .6 * hunt;
     if (v > bestScore) { bestScore = v; target = q; }
   }
   const weak = p.hp / h.hp < L.flee && p.hurt > 0;
